@@ -1,0 +1,236 @@
+#include "bitreader.hpp"
+#include <format>
+#include <optional>
+
+struct timevalue{
+    int32_t time;
+    double value;
+};
+
+struct decompressor_error{
+    BitReaderError code;
+    std::string message;
+};
+
+
+template <typename Reader>
+class decompressor{
+public:
+    decompressor(bitreader<Reader> &in): m_reader(in) 
+    {
+        auto header = m_reader.read_bits(32);
+        if(!header){
+            throw std::runtime_error("Failed to read header");
+        }
+        m_header = static_cast<uint32_t>(header.value());
+    }
+    auto decompress_first() -> std::expected<timevalue, decompressor_error>
+    {
+        auto delta = m_reader.read_bits(m_first_delta_bits);
+        if(!delta){
+            return std::unexpected(decompressor_error{delta.error(), std::format("Failed to read bits: {}", delta.error())});
+        }
+        if (delta.value() == ((1ULL << m_first_delta_bits) - 1))  // Fixed: use 1ULL
+        {
+            //special case for no data
+            return timevalue{0, 0.0};
+        }
+        auto value = m_reader.read_bits(64);
+        if(!value){
+            return std::unexpected(decompressor_error{value.error(), std::format("Failed to read bits: {}", value.error())});
+        }
+        m_delta_time = static_cast<int32_t>(delta.value());
+        m_time = static_cast<int32_t>(m_header) + m_delta_time;  // Fixed: cast m_header
+        m_value = value.value();
+        // Use union for proper bit reinterpretation
+        union {
+            uint64_t u;
+            double d;
+        } converter;
+        converter.u = m_value;
+        return timevalue{m_time, converter.d};
+    }
+
+    auto decompress_next() -> std::expected<timevalue, decompressor_error>
+    {
+        auto time = decompress_timestamp();
+        if(!time){
+            return std::unexpected(time.error());  // Just return the error as-is
+        }
+        auto value = decompress_value();
+        if(!value){
+            return std::unexpected(value.error());  // Just return the error as-is
+        }
+        return timevalue{static_cast<int32_t>(time.value()), value.value()};
+    }
+
+    auto decompress_timestamp() -> std::expected<uint32_t, decompressor_error>
+    {
+        auto delta_of_delta_bits = decompress_delta_of_delta_timestamp_bits();
+        if(!delta_of_delta_bits){
+            return std::unexpected(delta_of_delta_bits.error());
+        }
+        if (delta_of_delta_bits.value() == 0)
+        {
+            // no change
+            m_time += m_delta_time;
+            return m_time;
+        }
+        auto value = m_reader.read_bits(delta_of_delta_bits.value());
+        if(!value){
+            return std::unexpected(decompressor_error{value.error(), "Failed to read bits for delta_of_delta value."});
+        }
+
+        if (delta_of_delta_bits.value() == 32 && value.value() == 0xFFFFFFFF)
+        {
+            // finish marker
+            return std::unexpected(decompressor_error{BitReaderError::EndOfStream, "End of stream reached"});
+        }
+        int32_t dod = static_cast<int32_t>(value.value()); 
+
+        if (delta_of_delta_bits.value() != 32 && (value.value() & (1ULL << (delta_of_delta_bits.value() - 1)))) 
+        {
+            dod = static_cast<int32_t>(value.value()) - (1 << delta_of_delta_bits.value());
+        }
+        m_delta_time += dod;
+        m_time += m_delta_time;
+        return static_cast<uint32_t>(m_time);
+    }
+
+    auto decompress_delta_of_delta_timestamp_bits() -> std::expected<int32_t, decompressor_error>
+    {
+  
+        auto bits = m_reader.read_bits(4);
+        if(!bits){
+            return std::unexpected(decompressor_error{bits.error(), std::format("Failed to read bits: {}", bits.error())});
+        }
+        uint8_t delta_of_delta{static_cast<uint8_t>(bits.value())};
+        switch(delta_of_delta)
+        {
+            case 0x00:
+                return 0;
+            case 0x02:
+                return 7;
+            case 0x06:
+                return 9;
+            case 0x0E:
+                return 12;
+            case 0x0F:
+                return 32;
+            default:
+                return std::unexpected(decompressor_error{BitReaderError::ReadFailure, "Invalid delta_of_delta encoding"});
+        }
+    }
+    auto decompress_value() -> std::expected<double, decompressor_error>
+    {
+        int8_t read{0};
+        for(auto i = 0; i < 2; i++)
+        {
+            auto bit = m_reader.read_bit();
+            if(!bit){
+                return std::unexpected(decompressor_error{bit.error(), std::format("Failed to read value: {}", bit.error())});
+            }
+            if (*bit)
+            {
+                read |= (1<<i);
+            }
+            else
+                break;
+        }
+        if ( read == 0b01 || read == 0b11)
+        {
+            if (read == 0b11)
+            {
+                // Read leading and trailing zeros
+                auto leading_zeros_bits = m_reader.read_bits(5);
+                if(!leading_zeros_bits){
+                    return std::unexpected(decompressor_error{leading_zeros_bits.error(), std::format("Failed to read leading zeros: {}", leading_zeros_bits.error())});
+                }
+                auto trailing_zeros_bits = m_reader.read_bits(6);
+                if(!trailing_zeros_bits){
+                    return std::unexpected(decompressor_error{trailing_zeros_bits.error(), std::format("Failed to read trailing zeros: {}", trailing_zeros_bits.error())});
+                }
+                auto trailing = trailing_zeros_bits.value();
+                if ( trailing == 0)
+                {
+                    trailing = 64;
+                }
+
+                m_prev_leading_zeros = static_cast<uint8_t>(leading_zeros_bits.value());
+                m_prev_trailing_zeros = 64 - static_cast<uint8_t>(trailing) - m_prev_leading_zeros;
+            }
+            auto valuebits = m_reader.read_bits(64 - m_prev_leading_zeros - m_prev_trailing_zeros);
+            if(!valuebits){
+                return std::unexpected(decompressor_error{valuebits.error(), std::format("Failed to read value: {}", valuebits.error())});
+            }
+            
+            uint64_t xor_value = valuebits.value() << m_prev_trailing_zeros;  // Extract the value
+            m_value ^= xor_value;  // XOR with extracted value
+        }
+        // Use union for proper bit reinterpretation
+        union {
+            uint64_t u;
+            double d;
+        } converter;
+        converter.u = m_value;
+        return converter.d;
+    }
+ private:
+    static constexpr size_t m_first_delta_bits{14};
+    bitreader<Reader> &m_reader;
+    uint32_t m_header{0};
+    int32_t m_time{0};
+    int32_t m_delta_time{0};
+    uint64_t m_value{0};
+    uint8_t m_prev_leading_zeros{0};
+    uint8_t m_prev_trailing_zeros{0};
+};
+
+template <typename Reader>
+class decompressor_iterator{
+public:
+    decompressor_iterator(decompressor<Reader> &decomp): m_decompressor(decomp) {}
+    std::pair<uint32_t, double> at() const {
+        return {m_timestamp, m_value};
+    }
+    std::optional<BitReaderError> error_code() const {
+        return m_error_code;
+    }
+    bool next() 
+    {
+        if (m_timestamp == 0)
+        {
+            auto timevalue = m_decompressor.decompress_first();
+            if (timevalue)
+            {
+                m_timestamp = timevalue->time;
+                m_value = timevalue->value;
+                m_error_code = std::nullopt;
+            }
+            else
+            {
+                m_error_code = timevalue.error().code;
+            }
+        }
+        else
+        {
+            auto timevalue = m_decompressor.decompress_next();
+            if (timevalue)
+            {
+                m_timestamp = timevalue->time;
+                m_value = timevalue->value;
+                m_error_code = std::nullopt;
+            }
+            else
+            {
+                m_error_code = timevalue.error().code;
+            }
+        }
+        return !m_error_code.has_value();
+    }   
+private:
+    decompressor<Reader> &m_decompressor;
+    uint32_t m_timestamp{0};
+    double m_value{0.0};
+    std::optional<BitReaderError> m_error_code{std::nullopt};
+};
