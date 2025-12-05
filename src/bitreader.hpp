@@ -38,6 +38,7 @@ template <typename Reader>
 class bitreader{
 public:
     bitreader(Reader &in): m_reader(in) {}
+    
     auto read_bit() -> std::expected<bool, BitReaderError>{
         if(m_bits_left == 0){
             auto error = m_reader.read(m_buffer);
@@ -46,10 +47,12 @@ public:
             }
             m_bits_left = 8;
         }
-        bool bit = (m_buffer >> (m_bits_left -1)) & 1;
+        bool bit = (static_cast<uint8_t>(m_buffer) >> 7) & 1;  // Always read from MSB
+        m_buffer = static_cast<char>(static_cast<uint8_t>(m_buffer) << 1);  // Shift buffer left
         m_bits_left--;
         return bit;
     }
+    
     auto read_byte() -> std::expected<uint8_t, BitReaderError>
     {
         if (m_bits_left == 0){
@@ -57,12 +60,11 @@ public:
             if(!error){
                 return std::unexpected(BitReaderError::ReadFailure);
             }
-            uint8_t result = static_cast<uint8_t>(m_buffer);
-            return result;
+            return static_cast<uint8_t>(m_buffer);
         }
         
-        // Get remaining bits from current buffer (shifted to high bits)
-        uint8_t result = static_cast<uint8_t>(static_cast<uint8_t>(m_buffer) << (8 - m_bits_left));
+        // Get remaining bits from current buffer (already at high end)
+        uint8_t result = static_cast<uint8_t>(m_buffer);
         
         // Read next byte
         auto error = m_reader.read(m_buffer);
@@ -70,15 +72,14 @@ public:
             return std::unexpected(BitReaderError::ReadFailure);
         }
         
-        // Add high bits from new buffer
+        // Combine: high bits from old buffer, low bits from new buffer
         result |= (static_cast<uint8_t>(m_buffer) >> m_bits_left);
         
-        // Shift the buffer to remove consumed bits (keep remaining bits at high end)
+        // Keep remaining bits in buffer (shift to high end)
         m_buffer = static_cast<char>(static_cast<uint8_t>(m_buffer) << (8 - m_bits_left));
-        // m_bits_left stays the same - we still have the same number of unconsumed bits
         
         return result;
-     }
+    }
 
     auto read_bits(size_t bit_count) -> std::expected<uint64_t, BitReaderError>
     {

@@ -81,17 +81,26 @@ public:
             return std::unexpected(decompressor_error{value.error(), "Failed to read bits for delta_of_delta value."});
         }
 
+        // Check for end marker FIRST before sign conversion
         if (delta_of_delta_bits.value() == 32 && value.value() == 0xFFFFFFFF)
         {
             // finish marker
             return std::unexpected(decompressor_error{BitReaderError::EndOfStream, "End of stream reached"});
         }
-        int32_t dod = static_cast<int32_t>(value.value()); 
-
-        if (delta_of_delta_bits.value() != 32 && (value.value() & (1ULL << (delta_of_delta_bits.value() - 1)))) 
+        
+        int32_t dod = 0;
+        // Check if we need to sign-extend (value is negative in two's complement)
+        if (value.value() & (1ULL << (delta_of_delta_bits.value() - 1))) 
         {
-            dod = static_cast<int32_t>(value.value()) - (1 << delta_of_delta_bits.value());
+            // Sign extend: OR with all 1s in upper bits
+            uint64_t sign_extended = value.value() | (~0ULL << delta_of_delta_bits.value());
+            dod = static_cast<int32_t>(sign_extended);
         }
+        else
+        {
+            dod = static_cast<int32_t>(value.value());
+        }
+        
         m_delta_time += dod;
         m_time += m_delta_time;
         return static_cast<uint32_t>(m_time);

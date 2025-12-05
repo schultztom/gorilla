@@ -108,9 +108,10 @@ private:
     
         m_writer.write_bit(1); // XOR is non-zero, store '1' bit first
         
-        // Check if this is the first value change (prev values not set)
-        if (m_prev_leading_zeros == 0 && m_prev_trailing_zeros == 0) {
+        // Check if this is the first value change
+        if (!m_first_value_written) {
             // First value change - must write new block
+            m_first_value_written = true;
             m_prev_leading_zeros = leading_zeros;
             m_prev_trailing_zeros = trailing_zeros;
             m_writer.write_bit(1); // Control bit '1' for new block
@@ -146,25 +147,29 @@ private:
         m_writer.write_bits((xor_value >> trailing_zeros), significant_bits);    
     }
 // Helper function to count leading zeros in a 64-bit value
-int count_leading_zeros(unsigned long long value) {
+int count_leading_zeros(uint64_t value) {  // Fixed: use uint64_t
     if (value == 0) return 64;
-    int count = 0;
-    for (int i = 63; i >= 0; --i) {
-        if (value & (1ULL << i)) break;
-        count++;
-    }
-    return count;
+    
+    #ifdef _MSC_VER
+    unsigned long index;
+    _BitScanReverse64(&index, value);
+    return 63 - index;
+    #else
+    return __builtin_clzll(value);
+    #endif
 }
 
 // Helper function to count trailing zeros in a 64-bit value
-int count_trailing_zeros(unsigned long long value) {
+int count_trailing_zeros(uint64_t value) {  // Fixed: use uint64_t
     if (value == 0) return 64;
-    int count = 0;
-    for (int i = 0; i < 64; ++i) {
-        if (value & (1ULL << i)) break;
-        count++;
-    }
-    return count;
+    
+    #ifdef _MSC_VER
+    unsigned long index;
+    _BitScanForward64(&index, value);
+    return index;
+    #else
+    return __builtin_ctzll(value);
+    #endif
 }
 private:
     static constexpr size_t m_first_delta_bits{14};
@@ -173,7 +178,7 @@ private:
     int32_t m_time{0};
     int32_t m_delta_time{0};
     uint64_t m_value{0};
-    uint8_t m_prev_leading_zeros{0};  // Fixed: Initialize to 0, not max
+    uint8_t m_prev_leading_zeros{0};
     uint8_t m_prev_trailing_zeros{0};
-
+    bool m_first_value_written{false};  // Add flag to track first value change
 };

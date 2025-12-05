@@ -19,27 +19,28 @@ class BitWriter
             m_bits_left = 8;
         }
     }
+    
     void write_byte(const uint8_t u8){
         if(m_bits_left == 8){
             m_out.write(u8);
         } else {
-            for(int i = 7; i >=0; --i){
-                write_bit((u8 >> i) & 1);
-            }
+            // Write high bits to current buffer
+            m_buffer |= (u8 >> (8 - m_bits_left));
+            m_out.write(m_buffer);
+            
+            // Save low bits for next buffer
+            m_buffer = u8 << m_bits_left;
         }
     }
+    
     void write_bits(const uint64_t u64, size_t bit_count){
-        uint64_t data = u64 << (64 - bit_count);
-        size_t nbits = bit_count;
-        for (; nbits>=8; nbits-=8){
-            write_byte((data >> 56) & 0xFF);
-            data <<= 8;
-        }
-        for(;nbits > 0; --nbits){
-            write_bit((data >> 63) & 1);
-            data <<=1;
+        // Write bit by bit from MSB
+        for (size_t i = 0; i < bit_count; ++i) {
+            bool bit = (u64 >> (bit_count - 1 - i)) & 1;
+            write_bit(bit);
         }
      }
+     
      void flush(uint8_t padbit){
         while(m_bits_left < 8){
             write_bit(padbit);
