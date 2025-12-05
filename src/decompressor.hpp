@@ -1,3 +1,4 @@
+#pragma once
 #include "bitreader.hpp"
 #include <format>
 #include <optional>
