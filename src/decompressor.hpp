@@ -99,27 +99,43 @@ public:
 
     auto decompress_delta_of_delta_timestamp_bits() -> std::expected<int32_t, decompressor_error>
     {
-  
-        auto bits = m_reader.read_bits(4);
-        if(!bits){
-            return std::unexpected(decompressor_error{bits.error(), std::format("Failed to read bits: {}", bits.error())});
+        auto first_bit = m_reader.read_bit();
+        if (!first_bit) {
+            return std::unexpected(decompressor_error{first_bit.error(), "Failed to read first bit"});
         }
-        uint8_t delta_of_delta{static_cast<uint8_t>(bits.value())};
-        switch(delta_of_delta)
-        {
-            case 0x00:
-                return 0;
-            case 0x02:
-                return 7;
-            case 0x06:
-                return 9;
-            case 0x0E:
-                return 12;
-            case 0x0F:
-                return 32;
-            default:
-                return std::unexpected(decompressor_error{BitReaderError::ReadFailure, "Invalid delta_of_delta encoding"});
+        
+        if (!first_bit.value()) {
+            return 0;  // '0' = no change
         }
+        
+        auto second_bit = m_reader.read_bit();
+        if (!second_bit) {
+            return std::unexpected(decompressor_error{second_bit.error(), "Failed to read second bit"});
+        }
+        
+        if (!second_bit.value()) {
+            return 7;  // '10' = 7 bits
+        }
+        
+        auto third_bit = m_reader.read_bit();
+        if (!third_bit) {
+            return std::unexpected(decompressor_error{third_bit.error(), "Failed to read third bit"});
+        }
+        
+        if (!third_bit.value()) {
+            return 9;  // '110' = 9 bits
+        }
+        
+        auto fourth_bit = m_reader.read_bit();
+        if (!fourth_bit) {
+            return std::unexpected(decompressor_error{fourth_bit.error(), "Failed to read fourth bit"});
+        }
+        
+        if (!fourth_bit.value()) {
+            return 12;  // '1110' = 12 bits
+        }
+        
+        return 32;  // '1111' = 32 bits
     }
     auto decompress_value() -> std::expected<double, decompressor_error>
     {

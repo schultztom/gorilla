@@ -41,7 +41,7 @@ class BitWriter
         }
      }
      void flush(uint8_t padbit){
-        while(m_bits_left > 1){
+        while(m_bits_left < 8){
             write_bit(padbit);
         }
      }

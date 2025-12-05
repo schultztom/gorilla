@@ -57,6 +57,10 @@ private:
         int32_t new_delta = timestamp - m_time;
         int32_t delta_of_delta = new_delta - m_delta_time;
 
+        // Update state
+        m_delta_time = new_delta;  // Add this line
+        m_time = timestamp;  // Add this line
+
         // Encode delta_of_delta using variable-length encoding
         if (delta_of_delta == 0)
         {
@@ -80,22 +84,8 @@ private:
         else
         {
             m_writer.write_bits(0b1111, 4); // '1111' bit for for 36 bits encoding
-            writemax64bit(m_writer,delta_of_delta,32);
+            m_writer.write_bits(static_cast<uint64_t>(delta_of_delta), 32);
         }
-   }
-   template<typename Writer>
-   void writemax64bit(BitWriter<Writer> &writer, uint64_t value, size_t bit_count)
-   {
-        uint64_t data;
-        if (value > 0 || bit_count>=64)
-        {
-            data = value;
-        }
-        else 
-        {
-            data = 1 << (bit_count +1);
-        }
-        writer.write_bits(data, bit_count);
    }
    
    void compressValue(double value)
