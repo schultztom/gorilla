@@ -74,7 +74,7 @@ public:
         {
             // no change
             m_time += m_delta_time;
-            return m_time;
+            return static_cast<uint32_t>(m_time);
         }
         auto value = m_reader.read_bits(delta_of_delta_bits.value());
         if(!value){
@@ -139,51 +139,51 @@ public:
     }
     auto decompress_value() -> std::expected<double, decompressor_error>
     {
-        int8_t read{0};
-        for(auto i = 0; i < 2; i++)
-        {
-            auto bit = m_reader.read_bit();
-            if(!bit){
-                return std::unexpected(decompressor_error{bit.error(), std::format("Failed to read value: {}", bit.error())});
-            }
-            if (*bit)
-            {
-                read |= (1<<i);
-            }
-            else
-                break;
+        auto first_bit = m_reader.read_bit();
+        if(!first_bit){
+            return std::unexpected(decompressor_error{first_bit.error(), "Failed to read first control bit"});
         }
-        if ( read == 0b01 || read == 0b11)
-        {
-            if (read == 0b11)
-            {
-                // Read leading and trailing zeros
-                auto leading_zeros_bits = m_reader.read_bits(5);
-                if(!leading_zeros_bits){
-                    return std::unexpected(decompressor_error{leading_zeros_bits.error(), std::format("Failed to read leading zeros: {}", leading_zeros_bits.error())});
-                }
-                auto trailing_zeros_bits = m_reader.read_bits(6);
-                if(!trailing_zeros_bits){
-                    return std::unexpected(decompressor_error{trailing_zeros_bits.error(), std::format("Failed to read trailing zeros: {}", trailing_zeros_bits.error())});
-                }
-                auto trailing = trailing_zeros_bits.value();
-                if ( trailing == 0)
-                {
-                    trailing = 64;
-                }
-
-                m_prev_leading_zeros = static_cast<uint8_t>(leading_zeros_bits.value());
-                m_prev_trailing_zeros = 64 - static_cast<uint8_t>(trailing) - m_prev_leading_zeros;
-            }
-            auto valuebits = m_reader.read_bits(64 - m_prev_leading_zeros - m_prev_trailing_zeros);
-            if(!valuebits){
-                return std::unexpected(decompressor_error{valuebits.error(), std::format("Failed to read value: {}", valuebits.error())});
-            }
-            
-            uint64_t xor_value = valuebits.value() << m_prev_trailing_zeros;  // Extract the value
-            m_value ^= xor_value;  // XOR with extracted value
+        
+        if (!first_bit.value()) {
+            // '0' = value unchanged
+            union {
+                uint64_t u;
+                double d;
+            } converter;
+            converter.u = m_value;
+            return converter.d;
         }
-        // Use union for proper bit reinterpretation
+        
+        // First bit is '1', read second control bit
+        auto second_bit = m_reader.read_bit();
+        if(!second_bit){
+            return std::unexpected(decompressor_error{second_bit.error(), "Failed to read second control bit"});
+        }
+        
+        if (second_bit.value()) {
+            // '11' = new block, read leading and trailing zeros
+            auto leading_zeros_bits = m_reader.read_bits(5);
+            if(!leading_zeros_bits){
+                return std::unexpected(decompressor_error{leading_zeros_bits.error(), "Failed to read leading zeros"});
+            }
+            auto meaningful_bits = m_reader.read_bits(6);
+            if(!meaningful_bits){
+                return std::unexpected(decompressor_error{meaningful_bits.error(), "Failed to read meaningful bits"});
+            }
+           
+            m_prev_leading_zeros = static_cast<uint8_t>(leading_zeros_bits.value());
+            m_prev_trailing_zeros = 64 - static_cast<uint8_t>(meaningful_bits.value()) - m_prev_leading_zeros;  // Fixed: calculate trailing from meaningful
+        }
+        
+        // '10' = reuse previous block position, or we just set new block position above
+        auto valuebits = m_reader.read_bits(64 - m_prev_leading_zeros - m_prev_trailing_zeros);
+        if(!valuebits){
+            return std::unexpected(decompressor_error{valuebits.error(), "Failed to read value bits"});
+        }
+        
+        uint64_t xor_value = valuebits.value() << m_prev_trailing_zeros;
+        m_value ^= xor_value;
+        
         union {
             uint64_t u;
             double d;

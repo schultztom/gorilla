@@ -90,7 +90,7 @@ private:
    
    void compressValue(double value)
    {
-            union {
+        union {
             double d;
             uint64_t u;
         } converter;
@@ -107,16 +107,32 @@ private:
         auto trailing_zeros = count_trailing_zeros(xor_value);
     
         m_writer.write_bit(1); // XOR is non-zero, store '1' bit first
-        //Check that the block of meaningful bits falls within the block of previous meaningful bits
-        if (m_prev_leading_zeros <= leading_zeros && m_prev_trailing_zeros <= trailing_zeros)
+        
+        // Check if this is the first value change (prev values not set)
+        if (m_prev_leading_zeros == 0 && m_prev_trailing_zeros == 0) {
+            // First value change - must write new block
+            m_prev_leading_zeros = leading_zeros;
+            m_prev_trailing_zeros = trailing_zeros;
+            m_writer.write_bit(1); // Control bit '1' for new block
+            m_writer.write_bits(static_cast<uint64_t>(leading_zeros), 5);
+            auto significant_bits = 64 - leading_zeros - trailing_zeros;
+            m_writer.write_bits(static_cast<uint64_t>(significant_bits), 6);
+            m_writer.write_bits((xor_value >> trailing_zeros), significant_bits);
+            return;
+        }
+        
+        // Check that the block of meaningful bits falls within the block of previous meaningful bits
+        if (leading_zeros >= m_prev_leading_zeros && trailing_zeros >= m_prev_trailing_zeros)
         {
-            // Control bit '0'
+            // Control bit '0' - reuse previous block
             m_writer.write_bit(0);
             // Store meaningful bits using previous block position
             int significant_bits = 64 - m_prev_leading_zeros - m_prev_trailing_zeros;
             m_writer.write_bits((xor_value >> m_prev_trailing_zeros), significant_bits);
             return;
         }
+        
+        // Need new block
         m_prev_leading_zeros = leading_zeros;
         m_prev_trailing_zeros = trailing_zeros;
         // Control bit '1'
@@ -157,7 +173,7 @@ private:
     int32_t m_time{0};
     int32_t m_delta_time{0};
     uint64_t m_value{0};
-    uint8_t m_prev_leading_zeros{std::numeric_limits<uint8_t>::max()};
+    uint8_t m_prev_leading_zeros{0};  // Fixed: Initialize to 0, not max
     uint8_t m_prev_trailing_zeros{0};
 
 };

@@ -7,9 +7,12 @@
 
 struct MyWriter{
     std::vector<char> buffer;
+    size_t read_pos{0};  // Add read position
+    
     void write(char c){
         buffer.push_back(c);
     }
+    
     void PrintBuffer(){
         for(auto c : buffer){
             std::bitset<8> bits{static_cast<unsigned char>(c)};
@@ -17,12 +20,12 @@ struct MyWriter{
         }
         std::cout << "\n";
     }
+    
     bool read(char &c){
-        if(buffer.empty()){
+        if(read_pos >= buffer.size()){
             return false;
         }
-        c = buffer.front();
-        buffer.erase(buffer.begin());
+        c = buffer[read_pos++];  // Use index instead of erasing
         return true;
     }  
 };
@@ -33,8 +36,9 @@ int main() {
     BitWriter<MyWriter> bit_writer(out);
     Compressor<MyWriter> compressor(bit_writer, 1622548800); // Example header timestamp
 
-    compressor.Compress(1622548830, 12.0);  // First data point
-    compressor.Compress(1622548860, 12.5);  // Second data point
+    compressor.Compress(1622548830, 12.0);  // First data point (t=30)
+    compressor.Compress(1622548860, 12.5);  // Second data point (t=60, delta=30, dod=0)
+    compressor.Compress(1622548890, 13.0);  // Add third data point (t=90, delta=30, dod=0)
     compressor.Finish();
     out.PrintBuffer();
 
