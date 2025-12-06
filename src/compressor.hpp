@@ -177,7 +177,7 @@ int count_trailing_zeros(uint64_t value) {  // Fixed: use uint64_t
 }
 private:
     static constexpr size_t m_first_delta_bits{14};
-    BitWriter<Writer> m_writer;
+    BitWriter<Writer>& m_writer;  // Changed to reference
     int32_t m_header;
     int32_t m_time{0};
     int32_t m_delta_time{0};
