@@ -33,8 +33,8 @@ public:
         }
         if (delta.value() == ((1ULL << m_first_delta_bits) - 1))  // Fixed: use 1ULL
         {
-            //special case for no data
-            return timevalue{0, 0.0};
+            //special case for no data - return EndOfStream error
+            return std::unexpected(decompressor_error{BitReaderError::EndOfStream, "Empty stream - no data"});
         }
         auto value = m_reader.read_bits(64);
         if(!value){

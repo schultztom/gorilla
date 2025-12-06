@@ -170,6 +170,6 @@ TEST_F(IntegrationTest, EmptyStream) {
     decompressor<TestBuffer> decomp(bit_reader);
     
     auto first = decomp.decompress_first();
-    // Should either return no data marker or end of stream
-    EXPECT_FALSE(first.has_value());
+    ASSERT_FALSE(first.has_value());
+    EXPECT_EQ(first.error().code, BitReaderError::EndOfStream);
 }

@@ -135,12 +135,12 @@ TEST_F(CompressorTest, EmptyStream) {
     BitWriter<TestBuffer> bit_writer(buf);
     Compressor<TestBuffer> compressor(bit_writer, 5000);
     
-    // Just write header and finish marker
+    // Just write header and empty stream marker
     compressor.Finish();
     
     // Header: 32 bits
-    // Special empty marker: 14 bits (all 1s) + 64 bits (zeros)
-    // Finish marker: 37 bits
-    // Total: 32 + 14 + 64 + 37 = 147 bits = 19 bytes (after padding)
-    EXPECT_EQ(buf.buffer.size(), 19);
+    // Empty marker: 14 bits (all 1s = 0x3FFF)
+    // Zero value: 64 bits
+    // Total: 32 + 14 + 64 = 110 bits = 13.75 bytes → 14 bytes (after padding)
+    EXPECT_EQ(buf.buffer.size(), 14);
 }

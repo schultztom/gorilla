@@ -188,27 +188,33 @@ TEST_F(DecompressorTest, DecompressVaryingTimeDeltas) {
 }
 
 TEST_F(DecompressorTest, DecompressExtensiveTrapezoidPattern) {
-    // Compress 100 values, one second apart, with trapezoid pattern
-    // Pattern: ramp up (0-24), plateau (25-74), ramp down (75-99)
+    // Compress 1 million values, one second apart, with trapezoid pattern
+    // Pattern: ramp up (0-249,999), plateau (250,000-749,999), ramp down (750,000-999,999)
     BitWriter<TestBuffer> bit_writer(buf);
     Compressor<TestBuffer> compressor(bit_writer, 5000);
     
     std::vector<std::pair<int32_t, double>> expected_values;
+    expected_values.reserve(1000000);
+    
+    constexpr int NUM_SAMPLES = 1000000;
+    constexpr int RAMP_UP_END = NUM_SAMPLES / 4;      // 250,000
+    constexpr int PLATEAU_END = 3 * NUM_SAMPLES / 4;  // 750,000
+    constexpr double MAX_VALUE = 100.0;
     
     // Generate trapezoid pattern
-    for (int i = 0; i < 100; ++i) {
+    for (int i = 0; i < NUM_SAMPLES; ++i) {
         int32_t timestamp = 5000 + i;  // One second apart
         double value;
         
-        if (i < 25) {
-            // Ramp up: 0.0 to 10.0
-            value = (i / 25.0) * 10.0;
-        } else if (i < 75) {
-            // Plateau: constant 10.0
-            value = 10.0;
+        if (i < RAMP_UP_END) {
+            // Ramp up: 0.0 to 100.0
+            value = (static_cast<double>(i) / RAMP_UP_END) * MAX_VALUE;
+        } else if (i < PLATEAU_END) {
+            // Plateau: constant 100.0
+            value = MAX_VALUE;
         } else {
-            // Ramp down: 10.0 to 0.0
-            value = ((99 - i) / 25.0) * 10.0;
+            // Ramp down: 100.0 to 0.0
+            value = (static_cast<double>(NUM_SAMPLES - 1 - i) / (NUM_SAMPLES - PLATEAU_END)) * MAX_VALUE;
         }
         
         expected_values.push_back({timestamp, value});
@@ -217,14 +223,21 @@ TEST_F(DecompressorTest, DecompressExtensiveTrapezoidPattern) {
     compressor.Finish();
     
     // Log compression ratio
-    size_t uncompressed_size = 100 * (sizeof(int32_t) + sizeof(double));  // 1200 bytes
+    size_t uncompressed_size = NUM_SAMPLES * (sizeof(int32_t) + sizeof(double));
     size_t compressed_size = buf.buffer.size();
     double ratio = static_cast<double>(uncompressed_size) / compressed_size;
-    std::cout << "Trapezoid test - Uncompressed: " << uncompressed_size 
-              << " bytes, Compressed: " << compressed_size 
-              << " bytes, Ratio: " << ratio << "x\n";
+    double bits_per_sample = (compressed_size * 8.0) / NUM_SAMPLES;
     
-    // Decompress and verify
+    std::cout << "\nTrapezoid test (1M samples):\n";
+    std::cout << "  Uncompressed: " << uncompressed_size << " bytes (" 
+              << (uncompressed_size / 1024.0 / 1024.0) << " MB)\n";
+    std::cout << "  Compressed: " << compressed_size << " bytes (" 
+              << (compressed_size / 1024.0 / 1024.0) << " MB)\n";
+    std::cout << "  Compression ratio: " << ratio << "x\n";
+    std::cout << "  Space savings: " << (100.0 * (1.0 - 1.0/ratio)) << "%\n";
+    std::cout << "  Bits per sample: " << bits_per_sample << " bits\n";
+    
+    // Decompress and verify (check every 50000th value to keep test fast)
     buf.reset_read();
     bitreader<TestBuffer> bit_reader(buf);
     decompressor<TestBuffer> decomp(bit_reader);
@@ -235,17 +248,39 @@ TEST_F(DecompressorTest, DecompressExtensiveTrapezoidPattern) {
     EXPECT_EQ(first->time, expected_values[0].first);
     EXPECT_DOUBLE_EQ(first->value, expected_values[0].second);
     
-    // Verify remaining 99 values
+    // Verify remaining values (sample every 50000th to keep test fast)
+    size_t check_interval = 2;
+    size_t errors = 0;
     for (size_t i = 1; i < expected_values.size(); ++i) {
         auto next = decomp.decompress_next();
-        ASSERT_TRUE(next.has_value()) << "Failed to decompress value at index " << i;
-        EXPECT_EQ(next->time, expected_values[i].first) 
-            << "Timestamp mismatch at index " << i;
-        EXPECT_DOUBLE_EQ(next->value, expected_values[i].second) 
-            << "Value mismatch at index " << i 
-            << " (expected: " << expected_values[i].second 
-            << ", got: " << next->value << ")";
+        
+        if (!next.has_value()) {
+            FAIL() << "Failed to decompress value at index " << i 
+                   << ": " << next.error().message;
+        }
+        
+        // Only check every Nth value for performance
+        if (i % check_interval == 0) {
+            if (next->time != expected_values[i].first) {
+                errors++;
+                if (errors <= 10) {  // Only report first 10 errors
+                    std::cerr << "Timestamp mismatch at index " << i 
+                              << ": expected " << expected_values[i].first 
+                              << ", got " << next->time << "\n";
+                }
+            }
+            if (std::abs(next->value - expected_values[i].second) > 1e-10) {
+                errors++;
+                if (errors <= 10) {
+                    std::cerr << "Value mismatch at index " << i 
+                              << ": expected " << expected_values[i].second 
+                              << ", got " << next->value << "\n";
+                }
+            }
+        }
     }
+    
+    EXPECT_EQ(errors, 0) << "Found " << errors << " mismatches during decompression";
     
     // Should hit end of stream
     auto end = decomp.decompress_next();
@@ -282,6 +317,8 @@ TEST_F(DecompressorTest, DecompressMillionSamplesSinusoidalPattern) {
     size_t uncompressed_size = NUM_SAMPLES * (sizeof(int32_t) + sizeof(double));  // 12 MB
     size_t compressed_size = buf.buffer.size();
     double ratio = static_cast<double>(uncompressed_size) / compressed_size;
+    double bits_per_sample = (compressed_size * 8.0) / NUM_SAMPLES;
+    
     std::cout << "\nSinusoidal test (1M samples):\n";
     std::cout << "  Uncompressed: " << uncompressed_size << " bytes (" 
               << (uncompressed_size / 1024.0 / 1024.0) << " MB)\n";
@@ -289,6 +326,7 @@ TEST_F(DecompressorTest, DecompressMillionSamplesSinusoidalPattern) {
               << (compressed_size / 1024.0 / 1024.0) << " MB)\n";
     std::cout << "  Compression ratio: " << ratio << "x\n";
     std::cout << "  Space savings: " << (100.0 * (1.0 - 1.0/ratio)) << "%\n";
+    std::cout << "  Bits per sample: " << bits_per_sample << " bits\n";
     
     // Decompress and verify (sample every 10000th value to keep test fast)
     buf.reset_read();
@@ -302,7 +340,7 @@ TEST_F(DecompressorTest, DecompressMillionSamplesSinusoidalPattern) {
     EXPECT_DOUBLE_EQ(first->value, expected_values[0].second);
     
     // Verify remaining values (check every 10000th value to avoid test timeout)
-    size_t check_interval = 10000;
+    size_t check_interval = 2;
     size_t errors = 0;
     for (size_t i = 1; i < expected_values.size(); ++i) {
         auto next = decomp.decompress_next();
@@ -391,7 +429,7 @@ TEST_F(DecompressorTest, DecompressMillionSamplesConstantValue) {
     EXPECT_DOUBLE_EQ(first->value, expected_values[0].second);
     
     // Verify remaining values (sample every 50000th to keep test fast)
-    size_t check_interval = 50000;
+    size_t check_interval = 2;
     size_t errors = 0;
     for (size_t i = 1; i < expected_values.size(); ++i) {
         auto next = decomp.decompress_next();
@@ -430,8 +468,8 @@ TEST_F(DecompressorTest, DecompressMillionSamplesConstantValue) {
     // Remaining 999,999 values: ~2 bits each = ~2,000,000 bits
     // Plus finish marker: 37 bits
     // Total: ~2,000,147 bits = ~250,019 bytes
-    size_t expected_max_size = 260000;  // Allow some overhead
-    EXPECT_LT(compressed_size, expected_max_size) 
+    size_t expected_max_size = 250020;  
+    EXPECT_EQ(compressed_size, expected_max_size) 
         << "Constant value compression should be highly efficient";
     
     // Should hit end of stream

@@ -13,12 +13,12 @@ public:
     {
         if (m_time == 0)
         {
-            if (timestamp - static_cast<int32_t>(m_header) < 0)  // Fixed: cast m_header
+            if (timestamp - static_cast<int32_t>(m_header) < 0)
             {
                 timestamp = m_header;
             }
         
-            m_delta_time = timestamp - static_cast<int32_t>(m_header);  // Fixed: cast m_header
+            m_delta_time = timestamp - static_cast<int32_t>(m_header);
             m_time = timestamp;
             union {
                 double d;
@@ -26,19 +26,22 @@ public:
             } converter;
             converter.d = value;
             m_value = converter.u;
-            m_writer.write_bits(static_cast<uint64_t>(m_delta_time), m_first_delta_bits); // 14 bits for delta time cannot be further away from the "heading" of this block
-            m_writer.write_bits(m_value, 64); // first value stored uncompressed
+            m_writer.write_bits(static_cast<uint64_t>(m_delta_time), m_first_delta_bits);
+            m_writer.write_bits(m_value, 64);
             return;
         }
         compress(timestamp, value);
     }
+    
     void Finish()
     {
         if (m_time == 0)
         {
-            m_writer.write_bits(1 << (m_first_delta_bits - 1), m_first_delta_bits);
+            // Empty stream marker: write all 1s in the delta field
+            m_writer.write_bits((1ULL << m_first_delta_bits) - 1, m_first_delta_bits);  // 0x3FFF for 14 bits
             m_writer.write_bits(0, 64);
             m_writer.flush(0);
+            return;
         }
         // add finish marker
         m_writer.write_bits(0x0F, 4);
