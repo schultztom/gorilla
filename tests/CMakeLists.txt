@@ -34,7 +34,20 @@ target_link_libraries(test_integration GTest::gtest_main)
 target_include_directories(test_integration PRIVATE ${CMAKE_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR}/../include)
 gtest_discover_tests(test_integration)
 
+# TimeSeries tests
+add_executable(test_timeseries test_timeseries.cpp)
+target_link_libraries(test_timeseries GTest::gtest_main gorilla)
+target_include_directories(test_timeseries PRIVATE ${CMAKE_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR}/../include)
+gtest_discover_tests(test_timeseries)
+
+# CompressedBlockReader tests
+add_executable(test_compressed_block_reader test_compressed_block_reader.cpp)
+target_link_libraries(test_compressed_block_reader GTest::gtest_main gorilla)
+target_include_directories(test_compressed_block_reader PRIVATE ${CMAKE_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR}/../include)
+gtest_discover_tests(test_compressed_block_reader)
+
 # Optional: Keep the old test main for backwards compatibility
 ADD_EXECUTABLE(gorilla_tests "")
 TARGET_INCLUDE_DIRECTORIES(gorilla_tests PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/../include)
 TARGET_SOURCES(gorilla_tests PRIVATE testmain.cpp)
+TARGET_LINK_LIBRARIES(gorilla_tests GTest::gtest_main)

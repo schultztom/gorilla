@@ -2,6 +2,7 @@
 #include <iostream>
 #include <vector>
 #include <cassert>
+#include <gtest/gtest.h>
 
 #include "../src/compressor.hpp"
 #include "../src/decompressor.hpp"
@@ -351,57 +352,7 @@ struct MyWriter{
 
 };
 
-int main() {
-    std::cout << "========================================\n";
-    std::cout << "  Bit I/O Tests\n";
-    std::cout << "========================================\n";
-    
-    test_write_single_bits();
-    test_write_partial_byte();
-    test_write_bits_function();
-    test_write_mixed();
-    test_read_single_bits();
-    test_read_bits_aligned();
-    test_read_bits_unaligned();
-    test_read_partial_then_byte();
-    test_read_64bit_value();
-    test_roundtrip_various_values();
-    test_write_read_sequence();
-    
-    std::cout << "\n========================================\n";
-    std::cout << "  All tests passed!\n";
-    std::cout << "========================================\n";
-    
-    MyWriter out;
-    BitWriter<MyWriter> bit_writer(out);
-    Compressor<MyWriter> compressor(bit_writer, 1622548800); // Example header timestamp
-    compressor.Compress(1622548830, 12.0);  // First data point (t=30)
-    compressor.Compress(1622548860, 12.5);  // Second data point (t=60, delta=30, dod=0)
-    compressor.Compress(1622548890, 13.0);  // Add third data point (t=90, delta=30, dod=0)
-    compressor.Finish();
-    out.PrintBuffer();
-
-    bitreader<MyWriter> bit_reader(out);
-    decompressor<MyWriter> decompressor(bit_reader);
-    auto first = decompressor.decompress_first();
-    if(first){
-        std::cout << "First: " << first->time << ", " << first->value << "\n";
-    } else {
-        std::cout << "Error decompressing first: " << first.error().message << "\n";
-    }   
-    while (true) {
-        auto next = decompressor.decompress_next();
-        if (next) {
-            std::cout << "Next: " << next->time << ", " << next->value << "\n";
-        } else {
-            if (next.error().code == BitReaderError::EndOfStream) {
-                std::cout << "End of stream reached.\n";
-            } else {
-                std::cout << "Error decompressing next: " << next.error().message << "\n";
-            }
-            break;
-        }
-    }
-
-    return 0;
+int main(int argc, char** argv) {
+    testing::InitGoogleTest(&argc, argv);
+    return RUN_ALL_TESTS();
 }

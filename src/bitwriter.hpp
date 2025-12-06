@@ -1,11 +1,13 @@
 #pragma once
+
 template<typename Writer>
 class BitWriter
 {
     Writer &m_out;
     char m_buffer{0};
     uint8_t m_bits_left{8};
-    public:
+    
+public:
     BitWriter(Writer& out): m_out(out){}
 
     void write_bit(bool bit){
@@ -40,11 +42,15 @@ class BitWriter
             bool bit = (u64 >> (bit_count - 1 - i)) & 1;
             write_bit(bit);
         }
-     }
-     
-     void flush(uint8_t padbit){
+    }
+    
+    void flush(uint8_t padbit){
         while(m_bits_left < 8){
             write_bit(padbit);
         }
-     }
+    }
+    
+    // Accessors for internal state (needed for snapshotting)
+    char get_buffer() const { return m_buffer; }
+    uint8_t get_bits_left() const { return m_bits_left; }
 };
