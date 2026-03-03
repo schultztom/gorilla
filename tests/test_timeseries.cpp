@@ -347,3 +347,132 @@ TEST_F(TimeSeriesTest, ReadRangeSpanningBlocks) {
     EXPECT_DOUBLE_EQ(results[1].second, 2.0);
     EXPECT_DOUBLE_EQ(results[2].second, 3.0);
 }
+
+// Test reading from closed blocks only (no current block in range)
+TEST_F(TimeSeriesTest, ReadFromClosedBlocksOnly) {
+    timeseries ts("closed.blocks.only");
+    
+    // Add data in first block
+    ts.append(base_time, 10.0);
+    ts.append(base_time + 1800, 20.0);
+    ts.append(base_time + 3600, 30.0);
+    
+    // Add data in second block
+    int32_t second_block = base_time + 2 * 3600;
+    ts.append(second_block, 40.0);
+    ts.append(second_block + 1800, 50.0);
+    
+    // Add data in third block to close the second block
+    int32_t third_block = base_time + 4 * 3600;
+    ts.append(third_block, 60.0);
+    ts.append(third_block + 1800, 70.0);
+    
+    // Now read ONLY from the first two closed blocks
+    // (third block is current, so query should only touch closed blocks)
+    auto results = ts.read_range(base_time, second_block + 3600);
+    ASSERT_EQ(results.size(), 5);
+    EXPECT_DOUBLE_EQ(results[0].second, 10.0);
+    EXPECT_DOUBLE_EQ(results[1].second, 20.0);
+    EXPECT_DOUBLE_EQ(results[2].second, 30.0);
+    EXPECT_DOUBLE_EQ(results[3].second, 40.0);
+    EXPECT_DOUBLE_EQ(results[4].second, 50.0);
+}
+
+// Test reading from single closed block
+TEST_F(TimeSeriesTest, ReadFromSingleClosedBlock) {
+    timeseries ts("single.closed.block");
+    
+    // Add data in first block with various values
+    for (int i = 0; i < 20; ++i) {
+        ts.append(base_time + i * 60, static_cast<double>(i * 10));
+    }
+    
+    // Add data in second block to close the first
+    int32_t second_block = base_time + 2 * 3600;
+    ts.append(second_block, 999.0);
+    
+    // Read only from the first (now closed) block
+    auto results = ts.read_range(base_time, base_time + 2 * 3600 - 1);
+    ASSERT_EQ(results.size(), 20);
+    
+    // Verify all values from closed block
+    for (int i = 0; i < 20; ++i) {
+        EXPECT_EQ(results[i].first, base_time + i * 60);
+        EXPECT_DOUBLE_EQ(results[i].second, static_cast<double>(i * 10));
+    }
+}
+
+// Test reading from middle closed block
+TEST_F(TimeSeriesTest, ReadFromMiddleClosedBlock) {
+    timeseries ts("middle.closed.block");
+    
+    // Create three blocks
+    ts.append(base_time, 1.0);
+    
+    int32_t second_block = base_time + 2 * 3600;
+    ts.append(second_block, 2.0);
+    ts.append(second_block + 900, 3.0);
+    ts.append(second_block + 1800, 4.0);
+    
+    int32_t third_block = base_time + 4 * 3600;
+    ts.append(third_block, 5.0);
+    
+    // Read only from the middle (second) block which is now closed
+    auto results = ts.read_range(second_block, second_block + 2 * 3600 - 1);
+    ASSERT_EQ(results.size(), 3);
+    EXPECT_DOUBLE_EQ(results[0].second, 2.0);
+    EXPECT_DOUBLE_EQ(results[1].second, 3.0);
+    EXPECT_DOUBLE_EQ(results[2].second, 4.0);
+}
+
+// Test reading multiple closed blocks with no current block in range
+TEST_F(TimeSeriesTest, ReadMultipleClosedBlocks) {
+    timeseries ts("multiple.closed");
+    
+    // Create 4 blocks with data
+    for (int block = 0; block < 4; ++block) {
+        int32_t block_start = base_time + block * 2 * 3600;
+        for (int i = 0; i < 5; ++i) {
+            ts.append(block_start + i * 300, static_cast<double>(block * 10 + i));
+        }
+    }
+    
+    // Add a 5th block to ensure previous blocks are closed
+    int32_t fifth_block = base_time + 8 * 3600;
+    ts.append(fifth_block, 999.0);
+    
+    // Read from first 3 closed blocks only (blocks 0, 1, 2)
+    auto results = ts.read_range(base_time, base_time + 6 * 3600 - 1);
+    ASSERT_EQ(results.size(), 15);  // 5 points per block * 3 blocks
+    
+    // Verify data integrity
+    for (int i = 0; i < 15; ++i) {
+        int block = i / 5;
+        int offset = i % 5;
+        EXPECT_DOUBLE_EQ(results[i].second, static_cast<double>(block * 10 + offset));
+    }
+}
+
+// Test reading from closed blocks with constant values (compression edge case)
+TEST_F(TimeSeriesTest, ReadClosedBlocksConstantValues) {
+    timeseries ts("closed.constant");
+    
+    // Fill first block with constant value
+    constexpr double constant = 123.456;
+    for (int i = 0; i < 50; ++i) {
+        ts.append(base_time + i * 60, constant);
+    }
+    
+    // Create second block to close the first
+    int32_t second_block = base_time + 2 * 3600;
+    ts.append(second_block, 789.0);
+    
+    // Read from closed block with constant values
+    auto results = ts.read_range(base_time, base_time + 50 * 60);
+    ASSERT_EQ(results.size(), 50);
+    
+    // All values should be exactly the constant
+    for (const auto& point : results) {
+        EXPECT_DOUBLE_EQ(point.second, constant);
+    }
+}

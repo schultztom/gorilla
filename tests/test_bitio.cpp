@@ -241,3 +241,207 @@ TEST_F(BitIOTest, WriteReadSequence) {
     converter.u = value.value();
     EXPECT_DOUBLE_EQ(converter.d, 12.0);
 }
+
+// Add these tests to the existing test_bitio.cpp file
+
+// Test error handling when reading beyond available data
+TEST_F(BitReaderTest, ReadBitEndOfStream) {
+    buf.buffer = {static_cast<char>(0xAA)};  // 1 byte = 8 bits
+    bitreader<TestBuffer> reader(buf);
+    
+    // Read all 8 bits successfully
+    for (int i = 0; i < 8; ++i) {
+        auto bit = reader.read_bit();
+        ASSERT_TRUE(bit.has_value());
+    }
+    
+    // Try to read one more bit - should fail with ReadFailure
+    auto bit = reader.read_bit();
+    ASSERT_FALSE(bit.has_value());
+    EXPECT_EQ(bit.error(), BitReaderError::ReadFailure);
+}
+
+TEST_F(BitReaderTest, ReadByteEndOfStream) {
+    buf.buffer = {static_cast<char>(0xAA)};  // Only 1 byte
+    bitreader<TestBuffer> reader(buf);
+    
+    // Read first byte successfully
+    auto byte1 = reader.read_byte();
+    ASSERT_TRUE(byte1.has_value());
+    EXPECT_EQ(byte1.value(), 0xAA);
+    
+    // Try to read another byte - should fail
+    auto byte2 = reader.read_byte();
+    ASSERT_FALSE(byte2.has_value());
+    EXPECT_EQ(byte2.error(), BitReaderError::ReadFailure);
+}
+
+TEST_F(BitReaderTest, ReadBitsEndOfStream) {
+    buf.buffer = {static_cast<char>(0xFF), static_cast<char>(0x00)};  // 2 bytes = 16 bits
+    bitreader<TestBuffer> reader(buf);
+    
+    // Read 16 bits successfully
+    auto bits1 = reader.read_bits(16);
+    ASSERT_TRUE(bits1.has_value());
+    
+    // Try to read 8 more bits - should fail
+    auto bits2 = reader.read_bits(8);
+    ASSERT_FALSE(bits2.has_value());
+    EXPECT_EQ(bits2.error(), BitReaderError::ReadFailure);
+}
+
+TEST_F(BitReaderTest, ReadBitsPartialFailure) {
+    buf.buffer = {static_cast<char>(0xFF)};  // Only 1 byte = 8 bits
+    bitreader<TestBuffer> reader(buf);
+    
+    // Try to read 16 bits when only 8 are available - should fail partway through
+    auto bits = reader.read_bits(16);
+    ASSERT_FALSE(bits.has_value());
+    EXPECT_EQ(bits.error(), BitReaderError::ReadFailure);
+}
+
+TEST_F(BitReaderTest, ReadByteUnalignedEndOfStream) {
+    buf.buffer = {static_cast<char>(0xAA)};  // 1 byte
+    bitreader<TestBuffer> reader(buf);
+    
+    // Read 4 bits, leaving 4 bits in buffer
+    auto bits = reader.read_bits(4);
+    ASSERT_TRUE(bits.has_value());
+    
+    // Try to read a full byte - needs current 4 bits + next 4 bits from new byte
+    // But there's no next byte, so should fail
+    auto byte1 = reader.read_byte();
+    ASSERT_FALSE(byte1.has_value());
+    EXPECT_EQ(byte1.error(), BitReaderError::ReadFailure);
+}
+
+TEST_F(BitReaderTest, ReadEmptyBuffer) {
+    // Empty buffer
+    bitreader<TestBuffer> reader(buf);
+    
+    auto bit = reader.read_bit();
+    ASSERT_FALSE(bit.has_value());
+    EXPECT_EQ(bit.error(), BitReaderError::ReadFailure);
+}
+
+TEST_F(BitReaderTest, ReadByteFromEmptyBuffer) {
+    // Empty buffer
+    bitreader<TestBuffer> reader(buf);
+    
+    auto byte1 = reader.read_byte();
+    ASSERT_FALSE(byte1.has_value());
+    EXPECT_EQ(byte1.error(), BitReaderError::ReadFailure);
+}
+
+TEST_F(BitReaderTest, ReadBitsFromEmptyBuffer) {
+    // Empty buffer
+    bitreader<TestBuffer> reader(buf);
+    
+    auto bits = reader.read_bits(8);
+    ASSERT_FALSE(bits.has_value());
+    EXPECT_EQ(bits.error(), BitReaderError::ReadFailure);
+}
+
+// Test the aligned byte read path (when m_bits_left == 0)
+TEST_F(BitReaderTest, ReadByteAligned) {
+    buf.buffer = {static_cast<char>(0xAB), static_cast<char>(0xCD)};
+    bitreader<TestBuffer> reader(buf);
+    
+    // First byte read should be aligned (m_bits_left == 0)
+    auto byte1 = reader.read_byte();
+    ASSERT_TRUE(byte1.has_value());
+    EXPECT_EQ(byte1.value(), 0xAB);
+    
+    // Second byte read should also be aligned
+    auto byte2 = reader.read_byte();
+    ASSERT_TRUE(byte2.has_value());
+    EXPECT_EQ(byte2.value(), 0xCD);
+}
+
+// Test reading bits across multiple byte boundaries
+TEST_F(BitReaderTest, ReadBitsMultiByteSpanning) {
+    buf.buffer = {
+        static_cast<char>(0xFF),  // 11111111
+        static_cast<char>(0x00),  // 00000000
+        static_cast<char>(0xAA),  // 10101010
+        static_cast<char>(0x55)   // 01010101
+    };
+    bitreader<TestBuffer> reader(buf);
+    
+    // Read 24 bits (3 bytes)
+    auto bits = reader.read_bits(24);
+    ASSERT_TRUE(bits.has_value());
+    EXPECT_EQ(bits.value(), 0xFF00AA);
+    
+    // Read remaining 8 bits
+    auto bits2 = reader.read_bits(8);
+    ASSERT_TRUE(bits2.has_value());
+    EXPECT_EQ(bits2.value(), 0x55);
+}
+
+// Test reading bits when we need to loop through multiple read_byte calls
+TEST_F(BitReaderTest, ReadBitsLargeValue) {
+    buf.buffer = {
+        static_cast<char>(0x12),
+        static_cast<char>(0x34),
+        static_cast<char>(0x56),
+        static_cast<char>(0x78),
+        static_cast<char>(0x9A),
+        static_cast<char>(0xBC),
+        static_cast<char>(0xDE),
+        static_cast<char>(0xF0)
+    };
+    bitreader<TestBuffer> reader(buf);
+    
+    // Read 64 bits at once - exercises the "bit_count >= 8" loop in read_bits
+    auto bits = reader.read_bits(64);
+    ASSERT_TRUE(bits.has_value());
+    EXPECT_EQ(bits.value(), 0x123456789ABCDEF0ULL);
+}
+
+// Test the bit-by-bit reading path in read_bits (when bit_count < 8)
+TEST_F(BitReaderTest, ReadBitsSmallValue) {
+    buf.buffer = {static_cast<char>(0b10110101)};  // 10110101
+    bitreader<TestBuffer> reader(buf);
+    
+    // Read 3 bits: should get 101
+    auto bits1 = reader.read_bits(3);
+    ASSERT_TRUE(bits1.has_value());
+    EXPECT_EQ(bits1.value(), 0b101);
+    
+    // Read 5 bits: should get 10101
+    auto bits2 = reader.read_bits(5);
+    ASSERT_TRUE(bits2.has_value());
+    EXPECT_EQ(bits2.value(), 0b10101);
+}
+
+// Test error in the middle of reading multiple bytes
+TEST_F(BitReaderTest, ReadBitsFailsInMiddleOfByteLoop) {
+    buf.buffer = {
+        static_cast<char>(0xFF),
+        static_cast<char>(0xFF)  // Only 2 bytes
+    };
+    bitreader<TestBuffer> reader(buf);
+    
+    // Try to read 24 bits (3 bytes) when only 2 are available
+    // Should fail in the byte-reading loop
+    auto bits = reader.read_bits(24);
+    ASSERT_FALSE(bits.has_value());
+    EXPECT_EQ(bits.error(), BitReaderError::ReadFailure);
+}
+
+// Test error in the bit-by-bit reading part of read_bits
+TEST_F(BitReaderTest, ReadBitsFailsInBitLoop) {
+    buf.buffer = {static_cast<char>(0xFF)};  // 8 bits
+    bitreader<TestBuffer> reader(buf);
+    
+    // Read 6 bits successfully
+    auto bits1 = reader.read_bits(6);
+    ASSERT_TRUE(bits1.has_value());
+    
+    // Try to read 4 more bits (only 2 available)
+    // Should fail in the bit-by-bit loop
+    auto bits2 = reader.read_bits(4);
+    ASSERT_FALSE(bits2.has_value());
+    EXPECT_EQ(bits2.error(), BitReaderError::ReadFailure);
+}
